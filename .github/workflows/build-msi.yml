@@ -8,6 +8,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Unzip source
+        shell: pwsh
+        run: Expand-Archive -Path call-qa-tr-source.zip -DestinationPath . -Force
       - uses: actions/setup-node@v4
         with:
           node-version: 20
