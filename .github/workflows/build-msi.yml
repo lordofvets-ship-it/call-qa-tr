@@ -2,20 +2,35 @@ name: Build CALL QA TR (MSI + EXE)
 on:
   workflow_dispatch:
   push:
+    tags: ["v1.*"]
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip source
-        shell: pwsh
-        run: Expand-Archive -Path call-qa-tr-source.zip -DestinationPath . -Force
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
+          cache-dependency-path: app/tauri-app/ui-react/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Cache cargo registry, build artifacts and Tauri CLI
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-tauri.exe
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+      - name: Install Tauri CLI (skipped when cached)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:USERPROFILE\.cargo\bin\cargo-tauri.exe")) {
+            cargo install tauri-cli --version "^2" --locked
+          } else { Write-Host "tauri-cli restored from cache" }
       - name: Build UI
         working-directory: app/tauri-app/ui-react
         run: |
