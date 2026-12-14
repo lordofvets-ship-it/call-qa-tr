@@ -2,7 +2,7 @@ name: Build CALL QA TR (MSI + EXE)
 on:
   workflow_dispatch:
   push:
-    tags: ["v1.*"]
+    branches: [main]
 jobs:
   build:
     runs-on: windows-latest
