@@ -108,9 +108,14 @@ jobs:
           # install root (beside the EXE) for MSI + NSIS.
           $confPath = "app/tauri-app/tauri.conf.json"
           $conf = Get-Content $confPath -Raw | ConvertFrom-Json
-          $resources = @{}
-          foreach ($r in $conf.bundle.resources) { $resources[$r] = $r }
+          $resources = [ordered]@{}
+          if ($conf.bundle.resources -is [System.Array]) {
+            foreach ($r in $conf.bundle.resources) { $resources[[string]$r] = [string]$r }
+          } elseif ($conf.bundle.resources) {
+            foreach ($p in $conf.bundle.resources.PSObject.Properties) { $resources[$p.Name] = [string]$p.Value }
+          }
           Get-ChildItem "$dllDir/*.dll" | ForEach-Object { $resources["dlls/$($_.Name)"] = $_.Name }
+          $resources = [PSCustomObject]$resources
           $conf.bundle.resources = $resources
           $conf | ConvertTo-Json -Depth 20 | Set-Content $confPath
       # Phase 2: bundle. NSIS = per-user install (no admin),
