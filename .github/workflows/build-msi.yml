@@ -1,4 +1,4 @@
-name: Build CALL QA TR (MSI + EXE)
+name: Build CALL QA TR (MSI + NSIS + portable EXE)
 on:
   workflow_dispatch:
   push:
@@ -39,9 +39,52 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Build MSI + EXE (Silero enabled via qa-core feature)
+      # Phase 1: build the EXE so ort's copy-dylibs drops
+      # onnxruntime.dll / DirectML.dll beside it in target/release.
+      # v1.0.0 shipped the EXE alone and it exited silently on PCs
+      # without those DLLs — they must travel with the app.
+      - name: Build EXE (collect runtime DLLs)
+        run: cargo build --release -p qa-auditor
+      - name: Stage runtime DLLs beside the app
+        shell: pwsh
+        run: |
+          $dllDir = "app/tauri-app/dlls"
+          New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
+          Copy-Item target/release/*.dll $dllDir -Force
+          # VC++ runtime DLLs as belt-and-braces (static CRT is set in
+          # .cargo/config.toml, but C++ deps may still import them).
+          $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($redist) { Copy-Item "$($redist.FullName)\*.dll" $dllDir -Force }
+          Get-ChildItem $dllDir | Format-Table Name, Length
+          if (-not (Test-Path "$dllDir/onnxruntime.dll")) { throw "onnxruntime.dll missing after build" }
+          # Register the DLLs as bundle resources mapped to the
+          # install root (beside the EXE) for MSI + NSIS.
+          $confPath = "app/tauri-app/tauri.conf.json"
+          $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+          $resources = @{}
+          foreach ($r in $conf.bundle.resources) { $resources[$r] = $r }
+          Get-ChildItem "$dllDir/*.dll" | ForEach-Object { $resources["dlls/$($_.Name)"] = $_.Name }
+          $conf.bundle.resources = $resources
+          $conf | ConvertTo-Json -Depth 20 | Set-Content $confPath
+      # Phase 2: bundle. NSIS = per-user install (no admin),
+      # MSI kept for machines where admin install is preferred.
+      # WebView2 download bootstrapper is set in tauri.conf.json.
+      - name: Build MSI + NSIS installer
         working-directory: app/tauri-app
-        run: cargo tauri build --bundles msi
+        run: cargo tauri build --bundles msi,nsis
+      - name: Pack portable EXE + DLLs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path portable | Out-Null
+          Copy-Item target/release/qa-auditor.exe portable/CALL-QA-TR.exe
+          Copy-Item app/tauri-app/dlls/*.dll portable/ -Force
+          Compress-Archive -Path portable/* -DestinationPath CALL-QA-TR-portable.zip -Force
+          Get-ChildItem portable | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CALL-QA-TR-NSIS
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: CALL-QA-TR-MSI
@@ -49,6 +92,6 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: CALL-QA-TR-EXE
-          path: target/release/qa-auditor.exe
+          name: CALL-QA-TR-PORTABLE
+          path: CALL-QA-TR-portable.zip
           if-no-files-found: error
