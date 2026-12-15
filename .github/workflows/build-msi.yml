@@ -25,11 +25,11 @@ jobs:
             ~/.cargo/git
             ~/.cargo/bin/cargo-tauri.exe
             target
-          # v2: v1 cache holds /MT (crt-static) objects from the
-          # failed build; never restore them.
-          key: ${{ runner.os }}-cargo-v2-${{ hashFiles('**/Cargo.lock') }}
+          # v3: v2 cache holds DirectML-linked objects from
+          # v1.0.1; never restore them.
+          key: ${{ runner.os }}-cargo-v3-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-v2-
+            ${{ runner.os }}-cargo-v3-
       - name: Install Tauri CLI (skipped when cached)
         shell: pwsh
         run: |
@@ -41,113 +41,47 @@ jobs:
         run: |
           npm ci
           npm run build
-      # Phase 1: build the EXE so ort's copy-dylibs drops
-      # onnxruntime.dll / DirectML.dll beside it in target/release.
-      # v1.0.0 shipped the EXE alone and it exited silently on PCs
-      # without those DLLs — they must travel with the app.
-      - name: Build EXE (collect runtime DLLs)
+      # Phase 1: build the EXE. ort is load-dynamic CPU-only
+      # (v1.0.2): nothing ONNX/DirectML is linked into the EXE.
+      # v1.0.1 linked pyke DirectML libs, so the EXE imported
+      # DirectML.dll/D3D12 at load and exited silently before
+      # main (no startup.log) on the user's Win10.
+      - name: Build EXE
         run: cargo build --release -p qa-auditor
+      - name: Verify EXE import table has no DirectML/D3D12
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found; cannot verify import table" }
+          foreach ($bin in @("target/release/qa-auditor.exe")) {
+            $deps = & $dumpbin.FullName /dependents $bin | Out-String
+            Write-Host $deps
+            if ($deps -match 'DirectML\.dll|D3D12\.dll|DXGI\.dll|DXCORE\.dll') {
+              throw "$bin imports DirectML/D3D12 - CPU-only build regressed"
+            }
+          }
+          Write-Host "Import table clean: no DirectML/D3D12"
       - name: Stage runtime DLLs beside the app
         shell: pwsh
         run: |
           $dllDir = "app/tauri-app/dlls"
           New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
-          if (Test-Path "target/release") {
-            Get-ChildItem "target/release" -Filter "*.dll" -File -ErrorAction SilentlyContinue |
-              Copy-Item -Destination $dllDir -Force
-          }
-          # ort's copy-dylibs does NOT reliably drop onnxruntime.dll
-          # beside the EXE (it was absent from target/release in the
-          # v1.0.1 build): ort-sys downloads the prebuilt binaries
-          # into its build output under target/.../build/ort-sys-*/
-          # or the cargo registry/cache. Search the ENTIRE workspace
-          # and ~/.cargo for the runtime DLLs and stage what is found.
-          $searchRoots = @((Get-Location).Path, "$env:USERPROFILE\.cargo") |
-            Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
-          foreach ($dllName in @("onnxruntime.dll", "DirectML.dll")) {
-            if (Test-Path "$dllDir/$dllName") { continue }
-            $found = @()
-            foreach ($root in $searchRoots) {
-              $found += @(Get-ChildItem $root -Recurse -Filter $dllName -File -ErrorAction SilentlyContinue)
-            }
-            # Prefer ort-sys download/build locations, then newest.
-            $best = $found | Sort-Object `
-              @{ Expression = { if ($_.FullName -match 'ort-sys|onnxruntime|directml') { 0 } else { 1 } } }, `
-              @{ Expression = 'LastWriteTime'; Descending = $true }, `
-              @{ Expression = 'Length'; Descending = $true } |
-              Select-Object -First 1
-            if ($best) {
-              Write-Host "Staging $dllName from $($best.FullName)"
-              Copy-Item $best.FullName "$dllDir/$dllName" -Force
-            } else {
-              Write-Host "$dllName not found under workspace or ~/.cargo"
-            }
-          }
-          if (-not (Test-Path "$dllDir/onnxruntime.dll")) {
-            # Truly absent: download the OFFICIAL ONNX Runtime release
-            # matching the ort version pinned in Cargo.lock
-            # (ort 2.0.0-rc.15 -> ONNX Runtime 1.31.0, per ort-sys
-            # crate description "bindings for ONNX Runtime 1.31").
-            $ortVer = $null
-            $lock = Get-Content "Cargo.lock" -Raw
-            if ($lock -match '(?ms)\[\[package\]\]\s+name = "ort"\s+version = "([^"]+)"') { $ortVer = $Matches[1] }
-            $ortRuntimeVer = $null
-            if ($ortVer) {
-              $sysToml = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Recurse -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -match "ort-sys-$([regex]::Escape($ortVer))" } |
-                Select-Object -First 1
-              if ($sysToml) {
-                $desc = Get-Content $sysToml.FullName -Raw
-                if ($desc -match 'ONNX Runtime (\d+)\.(\d+)(?:\.(\d+))?') {
-                  $patch = if ($Matches[3]) { $Matches[3] } else { "0" }
-                  $ortRuntimeVer = "$($Matches[1]).$($Matches[2]).$patch"
-                }
-              }
-            }
-            if (-not $ortRuntimeVer) { $ortRuntimeVer = "1.31.0" }
-            Write-Host "Downloading official ONNX Runtime $ortRuntimeVer (ort $ortVer)"
-            $dlDir = Join-Path $env:RUNNER_TEMP "onnxruntime-dl"
-            New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
-            $packages = @(
-              "https://github.com/microsoft/onnxruntime/releases/download/v$ortRuntimeVer/onnxruntime-win-x64-$ortRuntimeVer.zip",
-              "https://github.com/microsoft/onnxruntime/releases/download/v$ortRuntimeVer/onnxruntime-win-x64-dml-$ortRuntimeVer.zip",
-              "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/$ortRuntimeVer/microsoft.ml.onnxruntime.directml.$ortRuntimeVer.nupkg",
-              "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ortRuntimeVer/microsoft.ml.onnxruntime.$ortRuntimeVer.nupkg",
-              "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.2/microsoft.ai.directml.1.15.2.nupkg"
-            )
-            foreach ($url in $packages) {
-              if ((Test-Path "$dllDir/onnxruntime.dll") -and (Test-Path "$dllDir/DirectML.dll")) { break }
-              $file = Join-Path $dlDir ([IO.Path]::GetFileName($url))
-              try {
-                Write-Host "Trying $url"
-                Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
-                $extract = Join-Path $dlDir ([IO.Path]::GetFileNameWithoutExtension($file))
-                Expand-Archive -Path $file -DestinationPath $extract -Force
-                foreach ($dllName in @("onnxruntime.dll", "DirectML.dll")) {
-                  if (Test-Path "$dllDir/$dllName") { continue }
-                  $hit = Get-ChildItem $extract -Recurse -Filter $dllName -File -ErrorAction SilentlyContinue |
-                    Where-Object { $_.FullName -match 'win-x64|native' } |
-                    Select-Object -First 1
-                  if (-not $hit) {
-                    $hit = Get-ChildItem $extract -Recurse -Filter $dllName -File -ErrorAction SilentlyContinue |
-                      Select-Object -First 1
-                  }
-                  if ($hit) {
-                    Write-Host "Staging $dllName from downloaded package: $($hit.FullName)"
-                    Copy-Item $hit.FullName "$dllDir/$dllName" -Force
-                  }
-                }
-              } catch {
-                Write-Host "Download failed for $url : $($_.Exception.Message)"
-              }
-            }
-          }
-          # VC++ runtime DLLs, app-local beside the EXE. Static CRT
-          # (+crt-static) is NOT usable here: ort/whisper prebuilt
-          # libs are /MD and linking /MT against them fails with
-          # LNK2038 (RuntimeLibrary mismatch). So ship the dynamic
-          # runtime instead — v1.0.0 exited silently on PCs without
-          # MSVCP140/VCRUNTIME140 installed.
+          # Official Microsoft CPU-only ONNX Runtime matching ort
+          # 2.0.0-rc.15 (ONNX Runtime 1.31). NEVER the -dml package
+          # and never DirectML.dll.
+          $ortRuntimeVer = "1.31.0"
+          $url = "https://github.com/microsoft/onnxruntime/releases/download/v$ortRuntimeVer/onnxruntime-win-x64-$ortRuntimeVer.zip"
+          $dlDir = Join-Path $env:RUNNER_TEMP "onnxruntime-cpu"
+          New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
+          $file = Join-Path $dlDir "onnxruntime-win-x64-$ortRuntimeVer.zip"
+          Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+          Expand-Archive -Path $file -DestinationPath $dlDir -Force
+          $hit = Get-ChildItem $dlDir -Recurse -Filter "onnxruntime.dll" -File |
+            Where-Object { $_.FullName -match '\\lib\\' } | Select-Object -First 1
+          if (-not $hit) { throw "onnxruntime.dll not found in official CPU package" }
+          Copy-Item $hit.FullName "$dllDir/onnxruntime.dll" -Force
+          # VC++ runtime DLLs, app-local beside the EXE.
           $vcDlls = @("msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll",
                       "msvcp140_atomic_wait.dll","msvcp140_codecvt_ids.dll",
                       "vcruntime140.dll","vcruntime140_1.dll","concrt140.dll")
@@ -159,10 +93,17 @@ jobs:
             elseif (Test-Path "$env:SystemRoot\System32\$dll") { $src = "$env:SystemRoot\System32\$dll" }
             if ($src) { Copy-Item $src $dllDir -Force }
           }
+          if (Test-Path "$dllDir/DirectML.dll") { Remove-Item "$dllDir/DirectML.dll" -Force }
           Get-ChildItem $dllDir | Format-Table Name, Length
           foreach ($req in @("onnxruntime.dll","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll")) {
             if (-not (Test-Path "$dllDir/$req")) { throw "$req missing after staging" }
           }
+          # onnxruntime.dll itself must be CPU-only too.
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          $deps = & $dumpbin.FullName /dependents "$dllDir/onnxruntime.dll" | Out-String
+          Write-Host $deps
+          if ($deps -match 'DirectML\.dll|D3D12\.dll') { throw "staged onnxruntime.dll imports DirectML/D3D12" }
           # Register the DLLs as bundle resources mapped to the
           # install root (beside the EXE) for MSI + NSIS.
           $confPath = "app/tauri-app/tauri.conf.json"
