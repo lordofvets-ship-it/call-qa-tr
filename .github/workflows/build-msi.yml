@@ -25,9 +25,11 @@ jobs:
             ~/.cargo/git
             ~/.cargo/bin/cargo-tauri.exe
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          # v2: v1 cache holds /MT (crt-static) objects from the
+          # failed build; never restore them.
+          key: ${{ runner.os }}-cargo-v2-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-v2-
       - name: Install Tauri CLI (skipped when cached)
         shell: pwsh
         run: |
@@ -51,12 +53,27 @@ jobs:
           $dllDir = "app/tauri-app/dlls"
           New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
           Copy-Item target/release/*.dll $dllDir -Force
-          # VC++ runtime DLLs as belt-and-braces (static CRT is set in
-          # .cargo/config.toml, but C++ deps may still import them).
-          $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($redist) { Copy-Item "$($redist.FullName)\*.dll" $dllDir -Force }
+          # VC++ runtime DLLs, app-local beside the EXE. Static CRT
+          # (+crt-static) is NOT usable here: ort/whisper prebuilt
+          # libs are /MD and linking /MT against them fails with
+          # LNK2038 (RuntimeLibrary mismatch). So ship the dynamic
+          # runtime instead — v1.0.0 exited silently on PCs without
+          # MSVCP140/VCRUNTIME140 installed.
+          $vcDlls = @("msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll",
+                      "msvcp140_atomic_wait.dll","msvcp140_codecvt_ids.dll",
+                      "vcruntime140.dll","vcruntime140_1.dll","concrt140.dll")
+          $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          foreach ($dll in $vcDlls) {
+            $src = $null
+            if ($redist -and (Test-Path "$($redist.FullName)\$dll")) { $src = "$($redist.FullName)\$dll" }
+            elseif (Test-Path "$env:SystemRoot\System32\$dll") { $src = "$env:SystemRoot\System32\$dll" }
+            if ($src) { Copy-Item $src $dllDir -Force }
+          }
           Get-ChildItem $dllDir | Format-Table Name, Length
-          if (-not (Test-Path "$dllDir/onnxruntime.dll")) { throw "onnxruntime.dll missing after build" }
+          foreach ($req in @("onnxruntime.dll","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll")) {
+            if (-not (Test-Path "$dllDir/$req")) { throw "$req missing after staging" }
+          }
           # Register the DLLs as bundle resources mapped to the
           # install root (beside the EXE) for MSI + NSIS.
           $confPath = "app/tauri-app/tauri.conf.json"
