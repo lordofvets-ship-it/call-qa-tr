@@ -118,6 +118,21 @@ jobs:
           $resources = [PSCustomObject]$resources
           $conf.bundle.resources = $resources
           $conf | ConvertTo-Json -Depth 20 | Set-Content $confPath
+      # v1.0.5: installer downloads the Whisper model during
+      # setup (NSIS hook + MSI custom action, same PS1). Fail the
+      # build if any piece is missing - a setup without the model
+      # download is not the complete app the user asked for.
+      - name: Verify install-time model download pieces
+        shell: pwsh
+        run: |
+          foreach ($f in @("app/tauri-app/windows/download-model.ps1","app/tauri-app/windows/hooks.nsh","app/tauri-app/wix/model-download.wxs")) {
+            if (-not (Test-Path $f)) { throw "$f missing - install-time model download broken" }
+          }
+          $conf = Get-Content "app/tauri-app/tauri.conf.json" -Raw | ConvertFrom-Json
+          if ($conf.bundle.windows.nsis.installerHooks -ne "./windows/hooks.nsh") { throw "NSIS installerHooks not configured" }
+          if ($conf.bundle.resources."windows/download-model.ps1" -ne "download-model.ps1") { throw "download-model.ps1 not bundled as resource" }
+          if ($conf.bundle.windows.wix.componentRefs -notcontains "ModelDownloadComponent") { throw "MSI model-download component not configured" }
+          Write-Host "Install-time model download: NSIS hook + MSI action + PS1 all present"
       # Phase 2: bundle. NSIS = per-user install (no admin),
       # MSI kept for machines where admin install is preferred.
       # WebView2 download bootstrapper is set in tauri.conf.json.
@@ -130,6 +145,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path portable | Out-Null
           Copy-Item target/release/qa-auditor.exe portable/CALL-QA-TR.exe
           Copy-Item app/tauri-app/dlls/*.dll portable/ -Force
+          Copy-Item app/tauri-app/windows/download-model.ps1 portable/ -Force
           Compress-Archive -Path portable/* -DestinationPath CALL-QA-TR-portable.zip -Force
           Get-ChildItem portable | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
