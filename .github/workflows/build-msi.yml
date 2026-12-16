@@ -118,7 +118,7 @@ jobs:
           $resources = [PSCustomObject]$resources
           $conf.bundle.resources = $resources
           $conf | ConvertTo-Json -Depth 20 | Set-Content $confPath
-      # v1.0.5: installer downloads the Whisper model during
+      # v1.0.6: installer downloads the RAM-appropriate the Whisper model during
       # setup (NSIS hook + MSI custom action, same PS1). Fail the
       # build if any piece is missing - a setup without the model
       # download is not the complete app the user asked for.
@@ -132,7 +132,11 @@ jobs:
           if ($conf.bundle.windows.nsis.installerHooks -ne "./windows/hooks.nsh") { throw "NSIS installerHooks not configured" }
           if ($conf.bundle.resources."windows/download-model.ps1" -ne "download-model.ps1") { throw "download-model.ps1 not bundled as resource" }
           if ($conf.bundle.windows.wix.componentRefs -notcontains "ModelDownloadComponent") { throw "MSI model-download component not configured" }
-          Write-Host "Install-time model download: NSIS hook + MSI action + PS1 all present"
+          $ps1 = Get-Content "app/tauri-app/windows/download-model.ps1" -Raw
+          if ($ps1 -notmatch 'ggml-large-v3-turbo-q5_0') { throw "RAM-gated turbo model missing from installer script" }
+          $main = Get-Content "app/tauri-app/src/main.rs" -Raw
+          if ($main -notmatch '--transcribe-worker') { throw "worker-process isolation missing" }
+          Write-Host "Install-time model download: NSIS hook + MSI action + PS1 (RAM-gated) + worker isolation all present"
       # Phase 2: bundle. NSIS = per-user install (no admin),
       # MSI kept for machines where admin install is preferred.
       # WebView2 download bootstrapper is set in tauri.conf.json.
