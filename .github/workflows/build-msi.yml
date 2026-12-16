@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      # v1.0.7: generic x86-64 baseline for whisper.cpp/ggml.
+      # v1.0.7+ (kept in v1.0.8): generic x86-64 baseline for whisper.cpp/ggml.
       # GGML_NATIVE defaults ON, baking the runner CPU's
       # AVX2/FMA/AVX-512 into ggml-cpu; the user's PC died with
       # 0xc000001d (illegal instruction) at model load.
@@ -68,7 +68,7 @@ jobs:
       # main (no startup.log) on the user's Win10.
       - name: Build EXE
         run: cargo build --release -p qa-auditor
-      # v1.0.7: prove ggml was configured baseline-only. The
+      # v1.0.7+ (kept in v1.0.8): prove ggml was configured baseline-only. The
       # whisper-rs-sys CMakeCache must show every advanced ISA
       # option OFF, and the ggml-cpu project must compile with
       # /arch:SSE4.2 and no /arch:AVX*. Fail the build otherwise
@@ -189,6 +189,14 @@ jobs:
           if ($main -notmatch 'CryptProtectData') { throw "DPAPI Gemini-key persistence missing" }
           if (-not (Test-Path "ggml-baseline.cmake")) { throw "ggml-baseline.cmake missing - ggml would build native AVX again" }
           if (-not (Test-Path ".cargo/config.toml")) { throw ".cargo/config.toml missing - local builds would build native AVX again" }
+          # v1.0.8 (edits 17-24): invoice PaddleOCR (PP-OCRv3 ONNX,
+          # models download on first use) + version must be 1.0.8.
+          if (-not (Test-Path "crates/qa-core/src/invoice_ocr.rs")) { throw "invoice_ocr.rs missing - PaddleOCR invoice reading gone" }
+          if ($main -notmatch 'ocr_invoice') { throw "ocr_invoice Tauri command missing" }
+          $ocr = Get-Content "crates/qa-core/src/invoice_ocr.rs" -Raw
+          if ($ocr -notmatch 'monkt/paddleocr-onnx') { throw "PP-OCR model download URLs missing from invoice_ocr.rs" }
+          $confVer = (Get-Content "app/tauri-app/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          if ($confVer -ne "1.0.8") { throw "tauri.conf.json version is $confVer, expected 1.0.8" }
           Write-Host "Install-time model download: NSIS hook + MSI action + PS1 (RAM-gated) + worker isolation all present"
       # Phase 2: bundle. NSIS = per-user install (no admin),
       # MSI kept for machines where admin install is preferred.
