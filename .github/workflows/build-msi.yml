@@ -6,6 +6,18 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # v1.0.7: generic x86-64 baseline for whisper.cpp/ggml.
+      # GGML_NATIVE defaults ON, baking the runner CPU's
+      # AVX2/FMA/AVX-512 into ggml-cpu; the user's PC died with
+      # 0xc000001d (illegal instruction) at model load.
+      # whisper-rs-sys forwards CMAKE_* env vars as CMake
+      # defines; CMAKE_PROJECT_INCLUDE loads ggml-baseline.cmake
+      # at project() time, FORCEing GGML_NATIVE/AVX/AVX2/FMA/
+      # F16C/AVX512/AMX OFF (MSVC then uses /arch:SSE4.2 only).
+      # .cargo/config.toml sets the same for local builds; the
+      # absolute path here is belt-and-braces for CI.
+      CMAKE_PROJECT_INCLUDE: ${{ github.workspace }}/ggml-baseline.cmake
     steps:
       - uses: actions/checkout@v4
       - name: Unzip source
@@ -17,19 +29,27 @@ jobs:
           cache: npm
           cache-dependency-path: app/tauri-app/ui-react/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo registry, build artifacts and Tauri CLI
+      - name: Cache cargo registry and Tauri CLI
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/bin/cargo-tauri.exe
-            target
-          # v3: v2 cache holds DirectML-linked objects from
-          # v1.0.1; never restore them.
-          key: ${{ runner.os }}-cargo-v3-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-registry-v3-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-v3-
+            ${{ runner.os }}-cargo-registry-v3-
+      - name: Cache build artifacts
+        uses: actions/cache@v4
+        with:
+          path: target
+          # v4-baseline: v3 target cache holds ggml objects built
+          # with GGML_NATIVE=ON (runner AVX2/AVX-512) that crash
+          # the user's PC with 0xc000001d; never restore them.
+          # (v2 held DirectML-linked objects from v1.0.1.)
+          key: ${{ runner.os }}-cargo-target-v4-baseline-${{ hashFiles('**/Cargo.lock', 'ggml-baseline.cmake') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-target-v4-baseline-
       - name: Install Tauri CLI (skipped when cached)
         shell: pwsh
         run: |
@@ -48,6 +68,36 @@ jobs:
       # main (no startup.log) on the user's Win10.
       - name: Build EXE
         run: cargo build --release -p qa-auditor
+      # v1.0.7: prove ggml was configured baseline-only. The
+      # whisper-rs-sys CMakeCache must show every advanced ISA
+      # option OFF, and the ggml-cpu project must compile with
+      # /arch:SSE4.2 and no /arch:AVX*. Fail the build otherwise
+      # (0xc000001d on the user's PC is the regression).
+      - name: Verify ggml baseline flags (no AVX2/FMA/AVX512/native)
+        shell: pwsh
+        run: |
+          $caches = Get-ChildItem target/release/build -Recurse -Filter CMakeCache.txt |
+            Where-Object { $_.FullName -match 'whisper-rs-sys' }
+          if (-not $caches) { throw "whisper-rs-sys CMakeCache.txt not found; cannot verify ggml flags" }
+          foreach ($cache in $caches) {
+            Write-Host "== $($cache.FullName)"
+            $text = Get-Content $cache.FullName -Raw
+            foreach ($opt in @("GGML_NATIVE","GGML_AVX","GGML_AVX_VNNI","GGML_AVX2","GGML_AVX512","GGML_AVX512_VBMI","GGML_AVX512_VNNI","GGML_AVX512_BF16","GGML_FMA","GGML_F16C","GGML_AMX_TILE","GGML_AMX_INT8","GGML_AMX_BF16")) {
+              if ($text -match "(?m)^$opt`:BOOL=ON") { throw "$opt=ON in $($cache.FullName) - baseline regressed" }
+              if ($text -notmatch "(?m)^$opt`:BOOL=OFF") { Write-Host "note: $opt not in cache (option not defined on MSVC is OK)" }
+              else { Write-Host "$opt=OFF" }
+            }
+          }
+          $projects = Get-ChildItem target/release/build -Recurse -Filter "ggml-cpu*.vcxproj" |
+            Where-Object { $_.FullName -match 'whisper-rs-sys' }
+          if (-not $projects) { throw "ggml-cpu vcxproj not found; cannot verify /arch flags" }
+          foreach ($proj in $projects) {
+            $text = Get-Content $proj.FullName -Raw
+            if ($text -match '/arch:AVX') { throw "$($proj.FullName) compiles with /arch:AVX* - baseline regressed" }
+            if ($text -notmatch '/arch:SSE4\.2') { throw "$($proj.FullName) missing /arch:SSE4.2 baseline flag" }
+            Write-Host "$($proj.Name): /arch:SSE4.2 only, no /arch:AVX*"
+          }
+          Write-Host "ggml baseline verified: GGML_NATIVE/AVX/AVX2/FMA/F16C/AVX512/AMX OFF"
       - name: Verify EXE import table has no DirectML/D3D12
         shell: pwsh
         run: |
@@ -136,6 +186,9 @@ jobs:
           if ($ps1 -notmatch 'ggml-large-v3-turbo-q5_0') { throw "RAM-gated turbo model missing from installer script" }
           $main = Get-Content "app/tauri-app/src/main.rs" -Raw
           if ($main -notmatch '--transcribe-worker') { throw "worker-process isolation missing" }
+          if ($main -notmatch 'CryptProtectData') { throw "DPAPI Gemini-key persistence missing" }
+          if (-not (Test-Path "ggml-baseline.cmake")) { throw "ggml-baseline.cmake missing - ggml would build native AVX again" }
+          if (-not (Test-Path ".cargo/config.toml")) { throw ".cargo/config.toml missing - local builds would build native AVX again" }
           Write-Host "Install-time model download: NSIS hook + MSI action + PS1 (RAM-gated) + worker isolation all present"
       # Phase 2: bundle. NSIS = per-user install (no admin),
       # MSI kept for machines where admin install is preferred.
