@@ -277,8 +277,7 @@ jobs:
       # this workflow (push trigger is branches: [main] only).
       # Final guard from the stale-binary incident: fail loudly
       # if the built app does not carry the current version, or
-      # if the setup is byte-identical to the v1.0.10 setup that
-      # was mistakenly shipped as 1.0.11.
+      # if the setup is byte-identical to the previous v1.0.10 setup.
       - name: Verify built version is 1.0.11 (not stale 1.0.10)
         shell: pwsh
         run: |
@@ -304,7 +303,7 @@ jobs:
           $nsis = Get-ChildItem "target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
           if (-not $nsis) { throw "No NSIS installer found to verify" }
           foreach ($f in $nsis) {
-            if ($f.Name -notmatch '1\.0\.10') {
+            if (-not $f.Name.Contains("1.0.11")) {
               throw "NSIS installer name $($f.Name) does not carry 1.0.11 - stale bundle?"
             }
             $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
