@@ -6,14 +6,14 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    # v1.0.13: installers are published as GitHub Release assets
+    # v1.0.14: installers are published as GitHub Release assets
     # (actions/upload-artifact hit the account artifact-storage
     # quota even though the build succeeded). Creating/updating
     # the release with GITHUB_TOKEN needs contents: write.
     permissions:
       contents: write
     env:
-      # v1.0.7+ (kept in v1.0.13): generic x86-64 baseline for whisper.cpp/ggml.
+      # v1.0.7+ (kept in v1.0.14): generic x86-64 baseline for whisper.cpp/ggml.
       # GGML_NATIVE defaults ON, baking the runner CPU's
       # AVX2/FMA/AVX-512 into ggml-cpu; the user's PC died with
       # 0xc000001d (illegal instruction) at model load.
@@ -123,7 +123,7 @@ jobs:
       # main (no startup.log) on the user's Win10.
       - name: Build EXE
         run: cargo build --release -p qa-auditor
-      # v1.0.7+ (kept in v1.0.13): prove ggml was configured baseline-only. The
+      # v1.0.7+ (kept in v1.0.14): prove ggml was configured baseline-only. The
       # whisper-rs-sys CMakeCache must show every advanced ISA
       # option OFF, and the ggml-cpu project must compile with
       # /arch:SSE4.2 and no /arch:AVX*. Fail the build otherwise
@@ -244,14 +244,14 @@ jobs:
           if ($main -notmatch 'CryptProtectData') { throw "DPAPI Gemini-key persistence missing" }
           if (-not (Test-Path "ggml-baseline.cmake")) { throw "ggml-baseline.cmake missing - ggml would build native AVX again" }
           if (-not (Test-Path ".cargo/config.toml")) { throw ".cargo/config.toml missing - local builds would build native AVX again" }
-          # v1.0.13 (edits 49-57; invoice PaddleOCR from v1.0.8): (PP-OCRv3 ONNX,
-          # models download on first use) + version must be 1.0.13.
+          # v1.0.14 (edits 58-59; invoice PaddleOCR from v1.0.8): (PP-OCRv3 ONNX,
+          # models download on first use) + version must be 1.0.14.
           if (-not (Test-Path "crates/qa-core/src/invoice_ocr.rs")) { throw "invoice_ocr.rs missing - PaddleOCR invoice reading gone" }
           if ($main -notmatch 'ocr_invoice') { throw "ocr_invoice Tauri command missing" }
           $ocr = Get-Content "crates/qa-core/src/invoice_ocr.rs" -Raw
           if ($ocr -notmatch 'monkt/paddleocr-onnx') { throw "PP-OCR model download URLs missing from invoice_ocr.rs" }
           $confVer = (Get-Content "app/tauri-app/tauri.conf.json" -Raw | ConvertFrom-Json).version
-          if ($confVer -ne "1.0.13") { throw "tauri.conf.json version is $confVer, expected 1.0.13" }
+          if ($confVer -ne "1.0.14") { throw "tauri.conf.json version is $confVer, expected 1.0.14" }
           Write-Host "Install-time model download: NSIS hook + MSI action + PS1 (RAM-gated) + worker isolation all present"
       # Phase 2: bundle. NSIS = per-user install (no admin),
       # MSI kept for machines where admin install is preferred.
@@ -270,23 +270,23 @@ jobs:
           Get-ChildItem portable | Format-Table Name, Length
       # Publish the same three outputs the old upload-artifact
       # steps carried (NSIS exe, MSI, portable zip) as assets of
-      # the v1.0.13 GitHub Release in this repo instead, so the
+      # the v1.0.14 GitHub Release in this repo instead, so the
       # artifact-storage quota cannot block delivery. Idempotent:
       # re-runs reuse the existing release and --clobber replaces
       # same-named assets. The release tag push does not retrigger
       # this workflow (push trigger is branches: [main] only).
       # Final guard from the stale-binary incident: fail loudly
       # if the built app does not carry the current version, or
-      # if the setup is byte-identical to the previous v1.0.12 setup.
-      - name: Verify built version is 1.0.13 (not stale 1.0.12)
+      # if the setup is byte-identical to the previous v1.0.13 setup.
+      - name: Verify built version is 1.0.14 (not stale 1.0.13)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $exe = "target/release/qa-auditor.exe"
           if (-not (Test-Path $exe)) { throw "$exe missing" }
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
-          $utf8 = [System.Text.Encoding]::UTF8.GetBytes("1.0.13")
-          $utf16 = [System.Text.Encoding]::Unicode.GetBytes("1.0.13")
+          $utf8 = [System.Text.Encoding]::UTF8.GetBytes("1.0.14")
+          $utf16 = [System.Text.Encoding]::Unicode.GetBytes("1.0.14")
           function Test-Bytes($haystack, $needle) {
             for ($i = 0; $i -le $haystack.Length - $needle.Length; $i++) {
               $ok = $true
@@ -298,28 +298,28 @@ jobs:
             return $false
           }
           if (-not ((Test-Bytes $bytes $utf8) -or (Test-Bytes $bytes $utf16))) {
-            throw "qa-auditor.exe does not contain version string 1.0.13 - stale binary?"
+            throw "qa-auditor.exe does not contain version string 1.0.14 - stale binary?"
           }
           $nsis = Get-ChildItem "target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
           if (-not $nsis) { throw "No NSIS installer found to verify" }
           foreach ($f in $nsis) {
-            if (-not $f.Name.Contains("1.0.13")) {
-              throw "NSIS installer name $($f.Name) does not carry 1.0.13 - stale bundle?"
+            if (-not $f.Name.Contains("1.0.14")) {
+              throw "NSIS installer name $($f.Name) does not carry 1.0.14 - stale bundle?"
             }
             $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
             Write-Host "$($f.Name) sha256=$hash"
-            if ($hash -eq "44f25ea9f888ec396a1d43b53c812c600f752e6cf0fb085d6a11952f612e47c2") {
-              throw "Setup is byte-identical to the v1.0.12 setup - stale binary shipped again"
+            if ($hash -eq "49f6e0ce56d0347d3bd3e1cec19670c3fabcc932185951367f86e869808895c1") {
+              throw "Setup is byte-identical to the v1.0.13 setup - stale binary shipped again"
             }
           }
-          Write-Host "Version 1.0.13 verified in EXE; setup differs from v1.0.12"
-      - name: Publish installers to GitHub Release v1.0.13
+          Write-Host "Version 1.0.14 verified in EXE; setup differs from v1.0.13"
+      - name: Publish installers to GitHub Release v1.0.14
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "v1.0.13"
+          $tag = "v1.0.14"
           # Same source paths as the former upload-artifact steps;
           # missing output still fails the build.
           $nsis = Get-ChildItem "target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
@@ -332,16 +332,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $assets = @()
           foreach ($f in $nsis) {
-            $dest = Join-Path $stage "CALL-QA-TR-1.0.13-setup.exe"
+            $dest = Join-Path $stage "CALL-QA-TR-1.0.14-setup.exe"
             Copy-Item $f.FullName $dest -Force
             $assets += $dest
           }
           foreach ($f in $msi) {
-            $dest = Join-Path $stage "CALL-QA-TR-1.0.13.msi"
+            $dest = Join-Path $stage "CALL-QA-TR-1.0.14.msi"
             Copy-Item $f.FullName $dest -Force
             $assets += $dest
           }
-          $portableDest = Join-Path $stage "CALL-QA-TR-1.0.13-portable.zip"
+          $portableDest = Join-Path $stage "CALL-QA-TR-1.0.14-portable.zip"
           Copy-Item "CALL-QA-TR-portable.zip" $portableDest -Force
           $assets += $portableDest
           $assets = @($assets | Select-Object -Unique)
@@ -351,8 +351,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --repo $env:GITHUB_REPOSITORY `
               --target $env:GITHUB_SHA `
-              --title "CALL QA TR 1.0.13" `
-              --notes "CALL QA TR v1.0.13 installers: NSIS setup (per-user, no admin), MSI, and portable zip. The Whisper model downloads during setup."
+              --title "CALL QA TR 1.0.14" `
+              --notes "CALL QA TR v1.0.14 installers: NSIS setup (per-user, no admin), MSI, and portable zip. The Whisper model downloads during setup."
             if ($LASTEXITCODE -ne 0) { throw "gh release create $tag failed" }
           } else {
             Write-Host "Release $tag already exists; replacing its assets"
