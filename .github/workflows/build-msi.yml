@@ -97,6 +97,9 @@ jobs:
             Remove-Item -Force
           Get-ChildItem "target/release/deps" -Filter "qa_core*" -ErrorAction SilentlyContinue |
             Remove-Item -Force
+          # Cargo.lock may pin dyn-clone to the app version, which does
+          # not exist on crates.io; refresh it before cleaning (v1.0.22 fix).
+          cargo update -p dyn-clone
           cargo clean --release -p qa-auditor -p qa-core
           # Re-touch sources after cache restore as well, in case
           # restored files carry timestamps from the future.
