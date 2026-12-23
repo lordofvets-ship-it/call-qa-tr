@@ -130,7 +130,7 @@ jobs:
           $js = Get-ChildItem "app/tauri-app/ui-react/dist/assets" -Filter *.js |
             ForEach-Object { Get-Content $_.FullName -Raw }
           $all = $js -join "`n"
-          if ($all -notmatch '1\.0\.26') { throw "dist does not contain 1.0.27 - stale UI" }
+          if ($all -notmatch '1\.0\.27') { throw "dist does not contain 1.0.27 - stale UI" }
           if ($all -match 'فترة موسيقى') { throw "dist still has music card - edit 86 missing" }
           if ($all -notmatch 'نسخ نص الجملة بس') { throw "dist missing sentence copy - edit 105 missing" }
           if ($all -notmatch 'سرعة التشغيل') { throw "dist missing playback speed - edit 106 missing" }
