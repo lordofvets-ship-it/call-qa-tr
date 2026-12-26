@@ -120,11 +120,11 @@ jobs:
           npm ci
           npm run build
 
-      # v1.0.32: prove the BUILT UI is current, not just the EXE
+      # v1.0.33: prove the BUILT UI is current, not just the EXE
       # version string. The user installed 1.0.20 and still saw
       # 1.0.19/no edits; fail the build unless dist carries the
       # new version and edit 86 (music card gone).
-      - name: Verify built UI is 1.0.32 with edits 104-131
+      - name: Verify built UI is 1.0.33 with edits 104-142
         shell: pwsh
         run: |
           $js = Get-ChildItem "app/tauri-app/ui-react/dist/assets" -Filter *.js |
@@ -136,7 +136,7 @@ jobs:
           # (plain-text replace missed the backslashes) and failed
           # a correct build as "stale UI" - never hard-code it here.
           $ver = (Get-Content "app/tauri-app/ui-react/package.json" -Raw | ConvertFrom-Json).version
-          if ($ver -ne "1.0.32") { throw "package.json version is $ver, expected 1.0.32" }
+          if ($ver -ne "1.0.33") { throw "package.json version is $ver, expected 1.0.33" }
           if ($all -notmatch [regex]::Escape($ver)) { throw "dist does not contain $ver - stale UI" }
           if ($all -match 'فترة موسيقى') { throw "dist still has music card - edit 86 missing" }
           if ($all -notmatch 'نسخ نص الجملة بس') { throw "dist missing sentence copy - edit 105 missing" }
@@ -157,7 +157,19 @@ jobs:
           if ($all -notmatch 'أهم المخاطر') { throw "dist missing warnings summary - edit 128 missing" }
           if ($all -notmatch 'تأكيد هيدر الفاتورة قبل إصدار الفورم') { throw "dist missing invoice header - edit 129 missing" }
           if ($all -notmatch 'يُستخدم أساسًا') { throw "dist missing indications summary - edit 133 missing" }
-          Write-Host "Built UI verified: 1.0.32, edits 104-134 present"
+          # Edits 135-142: VISIBLE strings only (Arabic UI text /
+          # spoken-form data that survives minification), never
+          # variable names. 136 (invoice DB reader) and 139
+          # (scientific-review warnings) are core-only and are
+          # checked against the Rust sources in the install-
+          # pieces step below.
+          if ($all -notmatch 'يُمنع أو يُتجنب مع') { throw "dist missing contraindications summary - edit 135 missing" }
+          if ($all -notmatch 'تأكيد هيدر الفاتورة قبل إصدار الفورم') { throw "dist missing invoice header confirm - edit 137 missing" }
+          if ($all -notmatch 'مخدر') { throw "dist missing composition-question guard - edit 138 missing" }
+          if ($all -notmatch 'طبق = إصلاح وحفظ القاعدة') { throw "dist missing per-warning apply button - edit 140 missing" }
+          if ($all -notmatch 'اضغط لإيقاف التحليل') { throw "dist missing spinner stop - edit 141 missing" }
+          if ($all -notmatch 'فيتاسيد') { throw "dist missing invoice spoken forms 1236299 - edit 142 missing" }
+          Write-Host "Built UI verified: 1.0.33, edits 104-142 present"
       # Phase 1: build the EXE. ort is load-dynamic CPU-only
       # (v1.0.2): nothing ONNX/DirectML is linked into the EXE.
       # v1.0.1 linked pyke DirectML libs, so the EXE imported
@@ -286,8 +298,8 @@ jobs:
           if ($main -notmatch 'CryptProtectData') { throw "DPAPI Gemini-key persistence missing" }
           if (-not (Test-Path "ggml-baseline.cmake")) { throw "ggml-baseline.cmake missing - ggml would build native AVX again" }
           if (-not (Test-Path ".cargo/config.toml")) { throw ".cargo/config.toml missing - local builds would build native AVX again" }
-          # v1.0.32 (edit 112; invoice PaddleOCR from v1.0.8): PP-OCRv5 mobile
-          # EN+AR ONNX, models download on first use + version must be 1.0.32.
+          # v1.0.33 (edit 112; invoice PaddleOCR from v1.0.8): PP-OCRv5 mobile
+          # EN+AR ONNX, models download on first use + version must be 1.0.33.
           if (-not (Test-Path "crates/qa-core/src/invoice_ocr.rs")) { throw "invoice_ocr.rs missing - PaddleOCR invoice reading gone" }
           if ($main -notmatch 'ocr_invoice') { throw "ocr_invoice Tauri command missing" }
           $ocr = Get-Content "crates/qa-core/src/invoice_ocr.rs" -Raw
@@ -295,9 +307,21 @@ jobs:
           if ($ocr -notmatch 'PP-OCRv5_mobile_det') { throw "PP-OCRv5 detection model missing from invoice_ocr.rs" }
           if ($ocr -notmatch 'arabic_PP-OCRv5_mobile_rec') { throw "PP-OCRv5 Arabic recognition model missing from invoice_ocr.rs" }
           if ($ocr -notmatch 'en_PP-OCRv5_mobile_rec') { throw "PP-OCRv5 English recognition model missing from invoice_ocr.rs" }
+          # Edit 136 (core): standard DB post-processing ported
+          # from RapidOCR - rotated boxes, box-score filter,
+          # unclip 1.6, perspective crop per box, no row merge
+          # before recognition, same PP-OCRv5 mobile models.
+          if ($ocr -notmatch 'db_boxes_from_prob_map') { throw "edit 136 DB box extraction missing from invoice_ocr.rs" }
+          if ($ocr -notmatch 'DET_UNCLIP_RATIO') { throw "edit 136 unclip ratio missing from invoice_ocr.rs" }
+          if ($ocr -notmatch 'quad_homography') { throw "edit 136 perspective crop missing from invoice_ocr.rs" }
+          if ($ocr -match 'merge_same_line_boxes') { throw "edit 136 regressed: row boxes merged before recognition again" }
+          # Edit 139 (core): lidocaine/syringe-size scientific
+          # warnings, no automatic deduction.
+          $constitution = Get-Content "crates/qa-core/src/constitution.rs" -Raw
+          if ($constitution -notmatch 'ليدوكايين') { throw "edit 139 lidocaine warning missing from constitution.rs" }
           $confVer = (Get-Content "app/tauri-app/tauri.conf.json" -Raw | ConvertFrom-Json).version
-          if ($confVer -ne "1.0.32") { throw "tauri.conf.json version is $confVer, expected 1.0.32" }
-          # v1.0.32: agreed-items wiring (core extract_agreed_items
+          if ($confVer -ne "1.0.33") { throw "tauri.conf.json version is $confVer, expected 1.0.33" }
+          # v1.0.33: agreed-items wiring (core extract_agreed_items
           # shown in «طلبات واتفاق المكالمة») + demo call data kept
           # out of the production bundle (vite stub + DEV-only demo).
           if ($main -notmatch 'agreed_items') { throw "agreed_items Tauri command missing" }
@@ -324,7 +348,7 @@ jobs:
           Get-ChildItem portable | Format-Table Name, Length
       # Publish the same three outputs the old upload-artifact
       # steps carried (NSIS exe, MSI, portable zip) as assets of
-      # the v1.0.32 GitHub Release in this repo instead, so the
+      # the v1.0.33 GitHub Release in this repo instead, so the
       # artifact-storage quota cannot block delivery. Idempotent:
       # re-runs reuse the existing release and --clobber replaces
       # same-named assets. The release tag push does not retrigger
@@ -332,15 +356,15 @@ jobs:
       # Final guard from the stale-binary incident: fail loudly
       # if the built app does not carry the current version, or
       # if the setup is byte-identical to the previous v1.0.24 setup.
-      - name: Verify built version is 1.0.32 (not stale 1.0.30)
+      - name: Verify built version is 1.0.33 (not stale 1.0.30)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $exe = "target/release/qa-auditor.exe"
           if (-not (Test-Path $exe)) { throw "$exe missing" }
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
-          $utf8 = [System.Text.Encoding]::UTF8.GetBytes("1.0.32")
-          $utf16 = [System.Text.Encoding]::Unicode.GetBytes("1.0.32")
+          $utf8 = [System.Text.Encoding]::UTF8.GetBytes("1.0.33")
+          $utf16 = [System.Text.Encoding]::Unicode.GetBytes("1.0.33")
           function Test-Bytes($haystack, $needle) {
             for ($i = 0; $i -le $haystack.Length - $needle.Length; $i++) {
               $ok = $true
@@ -352,13 +376,13 @@ jobs:
             return $false
           }
           if (-not ((Test-Bytes $bytes $utf8) -or (Test-Bytes $bytes $utf16))) {
-            throw "qa-auditor.exe does not contain version string 1.0.32 - stale binary?"
+            throw "qa-auditor.exe does not contain version string 1.0.33 - stale binary?"
           }
           $nsis = Get-ChildItem "target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
           if (-not $nsis) { throw "No NSIS installer found to verify" }
           foreach ($f in $nsis) {
-            if (-not $f.Name.Contains("1.0.32")) {
-              throw "NSIS installer name $($f.Name) does not carry 1.0.32 - stale bundle?"
+            if (-not $f.Name.Contains("1.0.33")) {
+              throw "NSIS installer name $($f.Name) does not carry 1.0.33 - stale bundle?"
             }
             $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
             Write-Host "$($f.Name) sha256=$hash"
@@ -366,14 +390,14 @@ jobs:
               throw "Setup is byte-identical to the v1.0.24 setup - stale binary shipped again"
             }
           }
-          Write-Host "Version 1.0.32 verified in EXE; setup differs from v1.0.31"
-      - name: Publish installers to GitHub Release v1.0.32
+          Write-Host "Version 1.0.33 verified in EXE; setup differs from v1.0.32"
+      - name: Publish installers to GitHub Release v1.0.33
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "v1.0.32"
+          $tag = "v1.0.33"
           # Same source paths as the former upload-artifact steps;
           # missing output still fails the build.
           $nsis = Get-ChildItem "target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
@@ -386,16 +410,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $assets = @()
           foreach ($f in $nsis) {
-            $dest = Join-Path $stage "CALL-QA-TR-1.0.32-setup.exe"
+            $dest = Join-Path $stage "CALL-QA-TR-1.0.33-setup.exe"
             Copy-Item $f.FullName $dest -Force
             $assets += $dest
           }
           foreach ($f in $msi) {
-            $dest = Join-Path $stage "CALL-QA-TR-1.0.32.msi"
+            $dest = Join-Path $stage "CALL-QA-TR-1.0.33.msi"
             Copy-Item $f.FullName $dest -Force
             $assets += $dest
           }
-          $portableDest = Join-Path $stage "CALL-QA-TR-1.0.32-portable.zip"
+          $portableDest = Join-Path $stage "CALL-QA-TR-1.0.33-portable.zip"
           Copy-Item "CALL-QA-TR-portable.zip" $portableDest -Force
           $assets += $portableDest
           $assets = @($assets | Select-Object -Unique)
@@ -405,8 +429,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --repo $env:GITHUB_REPOSITORY `
               --target $env:GITHUB_SHA `
-              --title "CALL QA TR 1.0.32" `
-              --notes "CALL QA TR v1.0.32 installers: NSIS setup (per-user, no admin), MSI, and portable zip. The Whisper model downloads during setup."
+              --title "CALL QA TR 1.0.33" `
+              --notes "CALL QA TR v1.0.33 installers: NSIS setup (per-user, no admin), MSI, and portable zip. The Whisper model downloads during setup."
             if ($LASTEXITCODE -ne 0) { throw "gh release create $tag failed" }
           } else {
             Write-Host "Release $tag already exists; replacing its assets"
