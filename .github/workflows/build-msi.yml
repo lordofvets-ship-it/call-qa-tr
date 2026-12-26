@@ -130,7 +130,14 @@ jobs:
           $js = Get-ChildItem "app/tauri-app/ui-react/dist/assets" -Filter *.js |
             ForEach-Object { Get-Content $_.FullName -Raw }
           $all = $js -join "`n"
-          if ($all -notmatch '1\.0\.30') { throw "dist does not contain 1.0.31 - stale UI" }
+          # Derive the expected version from package.json, the
+          # same source the UI is built from. A hard-coded escaped
+          # regex literal for the old version survived the bump
+          # (plain-text replace missed the backslashes) and failed
+          # a correct build as "stale UI" - never hard-code it here.
+          $ver = (Get-Content "app/tauri-app/ui-react/package.json" -Raw | ConvertFrom-Json).version
+          if ($ver -ne "1.0.31") { throw "package.json version is $ver, expected 1.0.31" }
+          if ($all -notmatch [regex]::Escape($ver)) { throw "dist does not contain $ver - stale UI" }
           if ($all -match 'فترة موسيقى') { throw "dist still has music card - edit 86 missing" }
           if ($all -notmatch 'نسخ نص الجملة بس') { throw "dist missing sentence copy - edit 105 missing" }
           if ($all -notmatch 'سرعة التشغيل') { throw "dist missing playback speed - edit 106 missing" }
