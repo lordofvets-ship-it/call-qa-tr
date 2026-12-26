@@ -155,8 +155,9 @@ jobs:
           if ($all -notmatch 'pedia grow') { throw "dist missing baby supplies - edit 125 missing" }
           if ($all -match 'المثائل المصرية') { throw "dist still has old substitutes - edit 127 missing" }
           if ($all -notmatch 'أهم المخاطر') { throw "dist missing warnings summary - edit 128 missing" }
-          if ($all -notmatch 'invoiceHeaderInfo') { throw "dist missing invoice header - edit 129 missing" }
-          Write-Host "Built UI verified: 1.0.32, edits 104-131 present"
+          if ($all -notmatch 'تأكيد هيدر الفاتورة قبل إصدار الفورم') { throw "dist missing invoice header - edit 129 missing" }
+          if ($all -notmatch 'يُستخدم أساسًا') { throw "dist missing indications summary - edit 133 missing" }
+          Write-Host "Built UI verified: 1.0.32, edits 104-134 present"
       # Phase 1: build the EXE. ort is load-dynamic CPU-only
       # (v1.0.2): nothing ONNX/DirectML is linked into the EXE.
       # v1.0.1 linked pyke DirectML libs, so the EXE imported
