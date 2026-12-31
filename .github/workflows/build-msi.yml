@@ -14,9 +14,41 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip source
+      # v1.0.41 build failure (E0425 cannot find function in dead
+      # code): Expand-Archive over the checkout never DELETES
+      # files removed from the zip. Edit 169 deleted the Whisper
+      # backup (whisper.rs, recovery.rs, the qa-recover bin), but
+      # the stale copies from the previous release stayed in the
+      # checkout and cargo auto-discovered qa-recover, compiling
+      # dead Whisper-era code against the new TinyASR core.
+      # The zip is the source of truth: delete every path it owns
+      # (plus known legacy paths) BEFORE extracting, so the build
+      # tree is exactly the zip on every release, and fail loudly
+      # if a deleted file ever survives again.
+      - name: Unzip source (clean tree first - zip is source of truth)
         shell: pwsh
-        run: Expand-Archive -Path call-qa-tr-source.zip -DestinationPath . -Force
+        run: |
+          foreach ($path in @("app", "crates", "docs", "templates",
+                              "release-v1", ".cargo", "Cargo.toml",
+                              "Cargo.lock", ".gitignore",
+                              "ggml-baseline.cmake")) {
+            if (Test-Path $path) {
+              Remove-Item $path -Recurse -Force
+              Write-Host "Removed stale $path"
+            }
+          }
+          Expand-Archive -Path call-qa-tr-source.zip -DestinationPath . -Force
+          foreach ($stale in @("crates/qa-core/src/bin/qa-recover.rs",
+                               "crates/qa-core/src/recovery.rs",
+                               "crates/transcriber-core/src/whisper.rs",
+                               "crates/transcriber-core/tests/chunk_hallucination.rs",
+                               "ggml-baseline.cmake",
+                               ".cargo/config.toml")) {
+            if (Test-Path $stale) {
+              throw "stale deleted file present after unzip: $stale"
+            }
+          }
+          Write-Host "Clean unzip done: no stale Whisper-era files"
       # v1.0.10 stale-binary incident: the downloaded setup was
       # byte-identical to v1.0.9. Zip entries keep their original
       # (older) timestamps while the restored target/ cache holds
