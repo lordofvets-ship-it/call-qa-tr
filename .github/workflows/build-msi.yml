@@ -28,9 +28,13 @@ jobs:
       - name: Unzip source (clean tree first - zip is source of truth)
         shell: pwsh
         run: |
+          # "src" is the pre-Tauri Python tree: a stale copy left
+          # in the checkout is what made the legacy PyInstaller
+          # workflow look for src/call-qa-tr.spec on v1.0.41.
+          # The Tauri app has no src/ at repo root and no spec.
           foreach ($path in @("app", "crates", "docs", "templates",
                               "release-v1", ".cargo", "Cargo.toml",
-                              "Cargo.lock", ".gitignore",
+                              "Cargo.lock", ".gitignore", "src",
                               "ggml-baseline.cmake")) {
             if (Test-Path $path) {
               Remove-Item $path -Recurse -Force
@@ -49,6 +53,18 @@ jobs:
             }
           }
           Write-Host "Clean unzip done: no stale Whisper-era files"
+          # A second, legacy workflow file in the repo (Python/
+          # PyInstaller era) triggers on the same push and fails
+          # on the missing src/call-qa-tr.spec; it is NOT this
+          # build. This workflow cannot delete repo files, so
+          # name any extras loudly in the log: the fix is to
+          # delete every .github/workflows file except
+          # build-msi.yml in the repo itself.
+          $extraWorkflows = Get-ChildItem ".github/workflows" -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne "build-msi.yml" }
+          foreach ($w in $extraWorkflows) {
+            Write-Host "::warning::Legacy workflow file in repo: .github/workflows/$($w.Name) - delete it in the repo; only build-msi.yml should exist"
+          }
       # v1.0.10 stale-binary incident: the downloaded setup was
       # byte-identical to v1.0.9. Zip entries keep their original
       # (older) timestamps while the restored target/ cache holds
