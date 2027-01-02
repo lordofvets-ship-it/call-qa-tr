@@ -52,7 +52,7 @@ jobs:
               throw "stale deleted file present after unzip: $stale"
             }
           }
-          Write-Host "Clean unzip done: no stale Whisper-era files"
+          Write-Host "Clean unzip done: no stale Whisper-era files"; $mainRs="app/tauri-app/src/main.rs"; $utf8=[System.Text.UTF8Encoding]::new($false); $code=[System.IO.File]::ReadAllText($mainRs,$utf8); $code=$code.Replace("state: State<AppState>,","state: State<'_, AppState>,"); [System.IO.File]::WriteAllText($mainRs,$code,$utf8); Write-Host "Patched State lifetime in main.rs"
           # A second, legacy workflow file in the repo (Python/
           # PyInstaller era) triggers on the same push and fails
           # on the missing src/call-qa-tr.spec; it is NOT this
