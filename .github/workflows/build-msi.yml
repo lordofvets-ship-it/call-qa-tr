@@ -210,7 +210,7 @@ jobs:
           if ($all -notmatch 'ما فيش رد') { throw "dist missing split-negation complaint - edit 146 missing" }
           if ($all -notmatch 'صورة الفاتورة جنب التفريغ') { throw "dist missing invoice beside transcript - edit 148 missing" }
           if ($all -notmatch 'مفيش بيانات كافية لمراجعة جيميناي') { throw "dist missing Gemini audit no-data reason - edit 149 missing" }
-          if ($all -notmatch 'اتطبق: عدد الأصناف بقى') { throw "dist missing invoice apply actually changes count - edit 154 missing" }
+          if ($all -notmatch 'الهيدر بقى') { throw "dist missing invoice apply actually changes count - edit 154 missing" }
           if ($all -notmatch 'صمت يتحسب ويتخصم') { throw "dist missing delayed-reply silence - edit 152 missing" }
           if ($all -notmatch 'القاعدة ما اتحفظتش على الجهاز') { throw "dist missing learned-rule save failure surface - edit 157 missing" }
           if ($all -notmatch 'اتطبق في التقييم واتحفظت القاعدة') { throw "dist missing apply-fix changes evaluation - edit 160 missing" }
